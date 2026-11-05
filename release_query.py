@@ -1496,6 +1496,16 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
             score += 50
         elif not _is_pc and not has_pc_prefix:
             score += 50
+        # Same version string can be AOS in one release and PC in a later one
+        # (e.g. main-master-rhel9.8-15.0.0). Prefer the side of a combined
+        # heading that matches the requested component.
+        parts = re.split(r"/\s*PC\s*:\s*", gc_title, maxsplit=1)
+        if len(parts) == 2 and version:
+            side = parts[1] if _is_pc else parts[0]
+            if version in side:
+                score += 25
+            else:
+                score -= 25
         return score
 
     best_gc = None
@@ -2328,21 +2338,21 @@ def generate_changelog(rows, prev_rows, output_dir, filter_type="all",
             if epic_key not in keys:
                 keys.append(epic_key)
         if not keys:
-            return ver, {"cr_url": "", "merged_date": None, "jira_branch_equiv": ""}
+            return (row.get("type", "AOS").upper(), ver), {"cr_url": "", "merged_date": None, "jira_branch_equiv": ""}
         cache_key = tuple(sorted(keys))
         if cache_key in cr_cache:
-            return ver, cr_cache[cache_key]
+            return (row.get("type", "AOS").upper(), ver), cr_cache[cache_key]
         result = fetch_gerrit_cr_from_jira(keys, branch)
         cr_cache[cache_key] = result
-        return ver, result
+        return (row.get("type", "AOS").upper(), ver), result
 
     cr_data = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(_fetch_cr_for_row, r): r for r in rows}
         for fut in as_completed(futures):
-            ver, result = fut.result()
+            row_key, result = fut.result()
             if result.get("cr_url") or result.get("merged_date") or result.get("jira_branch_equiv"):
-                cr_data[ver] = result
+                cr_data[row_key] = result
 
     generated = []
     vstats = validation_stats if isinstance(validation_stats, dict) else {}
@@ -2358,9 +2368,11 @@ def generate_changelog(rows, prev_rows, output_dir, filter_type="all",
         rtype = row.get("type", "AOS")
         ci_key = ci_key_map.get(rtype, "ci_cvm")
 
-        # Override gerrit_cr_url with the one from Jira comments if found
-        if version in cr_data:
-            vdata = cr_data[version]
+        # Override gerrit_cr_url with the one from Jira comments if found.
+        # Key by type + version: AOS and PC can share one GoldImage version.
+        row_key = (rtype.upper(), version)
+        if row_key in cr_data:
+            vdata = cr_data[row_key]
             if vdata.get("cr_url"):
                 row["gerrit_cr_url"] = vdata["cr_url"]
             if vdata.get("jira_branch_equiv"):
@@ -2716,31 +2728,32 @@ def _resolve_merge_dates_from_jira(rows, branch):
             if re.match(r'^[A-Z]+-\d+$', key) and key not in keys:
                 keys.append(key)
         if not keys:
-            return ver, None
+            return (row.get("type", "AOS").upper(), ver), None
         cache_key = tuple(sorted(keys))
         if cache_key in cache:
-            return ver, cache[cache_key]
+            return (row.get("type", "AOS").upper(), ver), cache[cache_key]
         result = fetch_gerrit_cr_from_jira(keys, branch)
         cache[cache_key] = result
-        return ver, result
+        return (row.get("type", "AOS").upper(), ver), result
 
     Log.info("Resolving CR merged dates from Jira git-tracker comments...")
     merged_map = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(_lookup, r): r for r in rows}
         for fut in as_completed(futures):
-            ver, result = fut.result()
+            row_key, result = fut.result()
             if result and result.get("merged_date"):
-                merged_map[ver] = result
+                merged_map[row_key] = result
 
     updated = 0
     for row in rows:
         ver = row.get("goldimage_version", "")
-        if ver not in merged_map:
+        row_key = (row.get("type", "AOS").upper(), ver)
+        if row_key not in merged_map:
             continue
-        jira_merged = merged_map[ver]["merged_date"]
-        cr_url = merged_map[ver].get("cr_url", "")
-        jira_branch_equiv = merged_map[ver].get("jira_branch_equiv", "")
+        jira_merged = merged_map[row_key]["merged_date"]
+        cr_url = merged_map[row_key].get("cr_url", "")
+        jira_branch_equiv = merged_map[row_key].get("jira_branch_equiv", "")
         formatted = format_merge_date(jira_merged)
         if formatted != "N/A":
             row["merge_date"] = formatted

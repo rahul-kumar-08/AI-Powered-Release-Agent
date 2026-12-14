@@ -91,8 +91,10 @@ def endor_branch_ver(branch, version_str=""):
 
 
 def preserves_confluence_layout(branch):
-    """Keep an existing Confluence table layout and fill Release from Jira.
+    """Fill a Release column from the Jira fix version on rows that are added.
 
+    The uploader keeps the existing table layout for every branch. This
+    flag only selects the value written into a Release column on new rows.
     Used for ganges-7.3, ganges-7.5, and wildcard lines such as
     ``ganges-7.6.0.x``.
     """

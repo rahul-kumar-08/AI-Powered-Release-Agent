@@ -1,204 +1,242 @@
 {
-  "main-ganges-pc.7.6-rhel9.8-12.0.0": {
-    "goldimage_version": "main-ganges-pc.7.6-rhel9.8-12.0.0",
+  "main-master-rhel9.8-17.0.1": {
+    "goldimage_version": "main-master-rhel9.8-17.0.1",
     "type": "PC",
-    "main_ticket": "ENG-980375",
-    "changelog_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/PC_GoldImages/pc/pc.7.6/main-ganges-pc.7.6-rhel9.8-12.0.0/changelog.txt",
-    "rpm_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/PC_GoldImages/pc/pc.7.6/main-ganges-pc.7.6-rhel9.8-12.0.0/rpm.txt",
-    "merge_date": "23-Sep-2026",
-    "github_date": "08-Sep-2026",
-    "sg_date": "23-Sep-2026",
-    "gerrit_date": "2026-09-23T06:13:17.718+0000",
-    "notes": "ganges-7.6",
-    "commit": "0a636abeebced259427e2377ab1d8cb8920278bf",
-    "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2562",
-    "gerrit_cr_url": "https://nugerrit.ntnxdpro.com/c/main/+/595203",
+    "main_ticket": "ENG-1008739",
+    "changelog_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/PC_GoldImages/pc/master/main-master-rhel9.8-17.0.1/changelog.txt",
+    "rpm_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/PC_GoldImages/pc/master/main-master-rhel9.8-17.0.1/rpm.txt",
+    "merge_date": "07-Dec-2026",
+    "github_date": "03-Dec-2026",
+    "sg_date": "07-Dec-2026",
+    "gerrit_date": "2026-12-07T12:41:03.747+0000",
+    "notes": "master",
+    "commit": "1233796eb4f8e043fca89b6fe8b2c91f70dd05df",
+    "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2759",
+    "gerrit_cr_url": "https://nugerrit.ntnxdpro.com/c/main/+/650559",
     "tickets_resolved": [
-      "ENG-976925",
-      "ENG-977049",
-      "ENG-979110",
-      "ENG-978562"
+      "ENG-1006760",
+      "ENG-1008854",
+      "ENG-1009310",
+      "ENG-1009312",
+      "ENG-1009313",
+      "ENG-1009314",
+      "ENG-1009315",
+      "ENG-1009398",
+      "ENG-1010724",
+      "ENG-1012890",
+      "ENG-1012899",
+      "ENG-1012903",
+      "ENG-1015210",
+      "ENG-1015401",
+      "ENG-998443",
+      "ENG-1006747",
+      "ENG-1008647",
+      "ENG-1009275",
+      "ENG-1009278",
+      "ENG-1009280",
+      "ENG-1009281",
+      "ENG-1009283",
+      "ENG-1009284",
+      "ENG-1009285",
+      "ENG-1009367",
+      "ENG-1010725",
+      "ENG-1013410",
+      "ENG-1013426",
+      "ENG-1013434",
+      "ENG-1014890",
+      "ENG-1015373",
+      "ENG-998581"
     ],
     "associated_prs": [
-      "https://github.com/nutanix-core/aos-goldimage-os/pull/2555",
-      "https://github.com/nutanix-core/aos-goldimage-kernel/pull/567"
+      "https://github.com/nutanix-core/aos-goldimage-os/pull/2715",
+      "https://github.com/nutanix-core/aos-goldimage-os/pull/2726",
+      "https://github.com/nutanix-core/aos-goldimage-os/pull/2731",
+      "https://github.com/nutanix-core/aos-goldimage-os/pull/2742",
+      "https://github.com/nutanix-core/aos-goldimage-os/pull/2748"
     ],
-    "commit_message": "Release gold image main-ganges-7.6-rhel9.8-14.0.0 / PC : Release gold image main-ganges-pc.7.6-rhel9.8-12.0.0 (#2563)\n\nTickets Resolved : ENG-976925\nEpic : ENG-980374, ENG-980375\nTarget Release : 7.6.1",
-    "epic_status": "Resolved",
+    "commit_message": "PC : Release gold image main-master-rhel9.8-17.0.1 (#2758)\n\nTickets Resolved :\nENG-1006747 - PC: New Medium Risk risk security patch RHEL 9 : glibc (RHSA-2026:95618)\nENG-1008647 - PC: New High Risk risk security patch RHEL 9 : gcc (RHSA-2026:99032)\nENG-1009275 - PC: New Medium Risk risk security patch RHEL 9 : curl (RHSA-2026:99150)\nENG-1009278 - PC: New High Risk risk security patch RHEL 9 : python-oauthlib (RHSA-2026:99167)\nENG-1009280 - PC: New High Risk risk security patch RHEL 9 : vim (RHSA-2026:99166)\nENG-1009281 - PC: New Medium Risk risk security patch RHEL 9 : patch (RHSA-2026:99161)\nENG-1009283 - PC: New High Risk risk security patch RHEL 9 : libpcap (RHSA-2026:99164)\nENG-1009284 - PC: New Medium Risk risk security patch RHEL 9 : util-linux (RHSA-2026:99119)\nENG-1009285 - PC: New High Risk risk security patch RHEL 9 : xfsprogs (RHSA-2026:99662)\nENG-1009367 - PC: New High Risk risk security patch RHEL 9 : krb5 (RHSA-2026:99716)\nENG-1010725 - Prism Central (PC) -CVE-2026-114938 - Java4Shell OpenJDK Base64 Decoder\nENG-1013410 - PC: New High Risk risk security patch RHEL 10 / 8 / 9 : sos (RHSA-2026:100735)\nENG-1013426 - PC: New High Risk risk security patch RHEL 9 : rsync (RHSA-2026:100493)\nENG-1013434 - PC: New High Risk risk security patch RHEL 9 : rpm (RHSA-2026:100643)\nENG-1014890 - PC: New High Risk risk security patch RHEL 9 : dhcp (RHSA-2026:102933)\nENG-1015373 - PC: New High Risk risk security patch RHEL 9 : openssl (RHSA-2026:103395)\nENG-998581 - PC: New Medium Risk risk security patch RHEL 9 : perl-URI (RHSA-2026:84588)\n\nEpic : ENG-1008739\nTarget Release : master\n\nCo-authored-by: sahayaleenus <sahaya.leenus@nutanix.com>",
+    "epic_status": "Closed",
     "git_tracker_gate": "passed",
-    "git_tracker_source": "epic",
-    "jira_branch_equiv": "pc.7.6.1",
-    "branch": "ganges-7.6",
+    "git_tracker_source": "epic_description",
+    "jira_branch_equiv": "master",
+    "branch": "master",
     "ci_cvm": {
-      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30055",
+      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/31453",
       "state": "success",
       "description": "Your tests passed on CircleCI Enterprise!",
-      "created_at": "2026-09-08T09:01:41Z",
-      "updated_at": "2026-09-08T09:01:41Z",
+      "created_at": "2026-12-03T14:16:32Z",
+      "updated_at": "2026-12-03T14:16:32Z",
       "context": "ci/circleci_enterprise: postmerge_gi_cvm_x86",
       "creator": "sahayaleenus"
     },
     "ci_pcvm": {
-      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30056",
+      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/31454",
       "state": "success",
       "description": "Your tests passed on CircleCI Enterprise!",
-      "created_at": "2026-09-08T09:02:47Z",
-      "updated_at": "2026-09-08T09:02:47Z",
+      "created_at": "2026-12-03T14:16:34Z",
+      "updated_at": "2026-12-03T14:16:34Z",
       "context": "ci/circleci_enterprise: postmerge_gi_pcvm_x86",
       "creator": "sahayaleenus"
     },
     "tickets_resolved_details": [
       {
-        "key": "ENG-976925",
-        "summary": "EL9 - Update 5.14 kernel to rocky-5.14.0-687.39.1.el9_8 kernel"
+        "key": "ENG-1006760",
+        "summary": "AOS: New Medium Risk risk security patch RHEL 9 : glibc (RHSA-2026:95618)"
       },
       {
-        "key": "ENG-977049",
-        "summary": "Release gold image main-master-rhel9.8-14.0.0"
+        "key": "ENG-1008854",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : gcc (RHSA-2026:99032)"
       },
       {
-        "key": "ENG-979110",
-        "summary": "PC : Release gold image main-master-rhel9.8-12.0.0"
+        "key": "ENG-1009310",
+        "summary": "AOS: New Medium Risk risk security patch RHEL 9 : curl (RHSA-2026:99150)"
       },
       {
-        "key": "ENG-978562",
-        "summary": "Port mitigations=off,eibrs option for 5.14.0-687.39.1.el9_8 "
+        "key": "ENG-1009312",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : vim (RHSA-2026:99166)"
+      },
+      {
+        "key": "ENG-1009313",
+        "summary": "AOS: New Medium Risk risk security patch RHEL 9 : patch (RHSA-2026:99161)"
+      },
+      {
+        "key": "ENG-1009314",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : libpcap (RHSA-2026:99164)"
+      },
+      {
+        "key": "ENG-1009315",
+        "summary": "AOS: New Medium Risk risk security patch RHEL 9 : util-linux (RHSA-2026:99119)"
+      },
+      {
+        "key": "ENG-1009398",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : krb5 (RHSA-2026:99716)"
+      },
+      {
+        "key": "ENG-1010724",
+        "summary": "AOS- CVE-2026-114938 - Java4Shell OpenJDK Base64 Decoder"
+      },
+      {
+        "key": "ENG-1012890",
+        "summary": "AOS: New High Risk risk security patch RHEL 10 / 8 / 9 : sos (RHSA-2026:100735)"
+      },
+      {
+        "key": "ENG-1012899",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : rsync (RHSA-2026:100493)"
+      },
+      {
+        "key": "ENG-1012903",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : rpm (RHSA-2026:100643)"
+      },
+      {
+        "key": "ENG-1015210",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : dhcp (RHSA-2026:102933)"
+      },
+      {
+        "key": "ENG-1015401",
+        "summary": "AOS: New High Risk risk security patch RHEL 9 : openssl (RHSA-2026:103395)"
+      },
+      {
+        "key": "ENG-998443",
+        "summary": "AOS: New Medium Risk risk security patch RHEL 9 : perl-URI (RHSA-2026:84588)"
+      },
+      {
+        "key": "ENG-1006747",
+        "summary": "PC: New Medium Risk risk security patch RHEL 9 : glibc (RHSA-2026:95618)"
+      },
+      {
+        "key": "ENG-1008647",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : gcc (RHSA-2026:99032)"
+      },
+      {
+        "key": "ENG-1009275",
+        "summary": "PC: New Medium Risk risk security patch RHEL 9 : curl (RHSA-2026:99150)"
+      },
+      {
+        "key": "ENG-1009278",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : python-oauthlib (RHSA-2026:99167)"
+      },
+      {
+        "key": "ENG-1009280",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : vim (RHSA-2026:99166)"
+      },
+      {
+        "key": "ENG-1009281",
+        "summary": "PC: New Medium Risk risk security patch RHEL 9 : patch (RHSA-2026:99161)"
+      },
+      {
+        "key": "ENG-1009283",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : libpcap (RHSA-2026:99164)"
+      },
+      {
+        "key": "ENG-1009284",
+        "summary": "PC: New Medium Risk risk security patch RHEL 9 : util-linux (RHSA-2026:99119)"
+      },
+      {
+        "key": "ENG-1009285",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : xfsprogs (RHSA-2026:99662)"
+      },
+      {
+        "key": "ENG-1009367",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : krb5 (RHSA-2026:99716)"
+      },
+      {
+        "key": "ENG-1010725",
+        "summary": "Prism Central (PC) -CVE-2026-114938 - Java4Shell OpenJDK Base64 Decoder"
+      },
+      {
+        "key": "ENG-1013410",
+        "summary": "PC: New High Risk risk security patch RHEL 10 / 8 / 9 : sos (RHSA-2026:100735)"
+      },
+      {
+        "key": "ENG-1013426",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : rsync (RHSA-2026:100493)"
+      },
+      {
+        "key": "ENG-1013434",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : rpm (RHSA-2026:100643)"
+      },
+      {
+        "key": "ENG-1014890",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : dhcp (RHSA-2026:102933)"
+      },
+      {
+        "key": "ENG-1015373",
+        "summary": "PC: New High Risk risk security patch RHEL 9 : openssl (RHSA-2026:103395)"
+      },
+      {
+        "key": "ENG-998581",
+        "summary": "PC: New Medium Risk risk security patch RHEL 9 : perl-URI (RHSA-2026:84588)"
       }
     ],
-    "main_ticket_summary": "PC : Release gold image main-ganges-pc.7.6-rhel9.8-12.0.0",
+    "main_ticket_summary": "PC : Release gold image main-master-rhel9.8-17.0.1",
     "previous_release": {
-      "goldimage_version": "main-ganges-pc.7.6-rhel9.8-11.0.0",
+      "goldimage_version": "main-master-rhel9.8-17.0.0",
       "type": "PC",
-      "main_ticket": "ENG-970952",
-      "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2430",
+      "main_ticket": "ENG-1004572",
+      "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2692",
       "associated_prs": [
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2423"
+        "https://github.com/nutanix-core/aos-goldimage-os/pull/2677",
+        "https://github.com/nutanix-core/aos-goldimage-os/pull/2682",
+        "https://github.com/nutanix-core/aos-goldimage-os/pull/2683",
+        "https://github.com/nutanix-core/aos-goldimage-os/pull/2687",
+        "https://github.com/nutanix-core/aos-goldimage-os/pull/2691",
+        "https://github.com/nutanix-core/aos-goldimage-kernel/pull/641"
       ],
       "ci_cvm": {
-        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/29932",
+        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30920",
         "state": "success",
         "description": "Your tests passed on CircleCI Enterprise!",
-        "created_at": "2026-08-27T09:30:59Z",
-        "updated_at": "2026-08-27T09:30:59Z",
+        "created_at": "2026-11-06T07:02:15Z",
+        "updated_at": "2026-11-06T07:02:15Z",
         "context": "ci/circleci_enterprise: postmerge_gi_cvm_x86",
         "creator": "sahayaleenus"
       },
       "ci_pcvm": {
-        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/29931",
+        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30919",
         "state": "success",
         "description": "Your tests passed on CircleCI Enterprise!",
-        "created_at": "2026-08-27T09:31:22Z",
-        "updated_at": "2026-08-27T09:31:22Z",
-        "context": "ci/circleci_enterprise: postmerge_gi_pcvm_x86",
-        "creator": "sahayaleenus"
-      }
-    }
-  },
-  "main-ganges-7.6-rhel9.8-14.0.0": {
-    "goldimage_version": "main-ganges-7.6-rhel9.8-14.0.0",
-    "type": "AOS",
-    "main_ticket": "ENG-980374",
-    "changelog_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/Centos_SVM/STS/7.6/main-ganges-7.6-rhel9.8-14.0.0/changelog.txt",
-    "rpm_url": "https://endor-cache-2.corp.nutanix.com/GoldImages/Centos_SVM/STS/7.6/main-ganges-7.6-rhel9.8-14.0.0/rpm.txt",
-    "merge_date": "23-Sep-2026",
-    "github_date": "08-Sep-2026",
-    "sg_date": "23-Sep-2026",
-    "gerrit_date": "2026-09-23T06:12:07.192+0000",
-    "notes": "ganges-7.6",
-    "commit": "0a636abeebced259427e2377ab1d8cb8920278bf",
-    "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2562",
-    "gerrit_cr_url": "https://nugerrit.ntnxdpro.com/c/main/+/595203",
-    "tickets_resolved": [
-      "ENG-976925",
-      "ENG-977049",
-      "ENG-979110",
-      "ENG-978562"
-    ],
-    "associated_prs": [
-      "https://github.com/nutanix-core/aos-goldimage-os/pull/2555",
-      "https://github.com/nutanix-core/aos-goldimage-kernel/pull/567"
-    ],
-    "commit_message": "Release gold image main-ganges-7.6-rhel9.8-14.0.0 / PC : Release gold image main-ganges-pc.7.6-rhel9.8-12.0.0 (#2563)\n\nTickets Resolved : ENG-976925\nEpic : ENG-980374, ENG-980375\nTarget Release : 7.6.1",
-    "epic_status": "Resolved",
-    "git_tracker_gate": "passed",
-    "git_tracker_source": "epic",
-    "jira_branch_equiv": "pc.7.6.1",
-    "branch": "ganges-7.6",
-    "ci_cvm": {
-      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30055",
-      "state": "success",
-      "description": "Your tests passed on CircleCI Enterprise!",
-      "created_at": "2026-09-08T09:01:41Z",
-      "updated_at": "2026-09-08T09:01:41Z",
-      "context": "ci/circleci_enterprise: postmerge_gi_cvm_x86",
-      "creator": "sahayaleenus"
-    },
-    "ci_pcvm": {
-      "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/30056",
-      "state": "success",
-      "description": "Your tests passed on CircleCI Enterprise!",
-      "created_at": "2026-09-08T09:02:47Z",
-      "updated_at": "2026-09-08T09:02:47Z",
-      "context": "ci/circleci_enterprise: postmerge_gi_pcvm_x86",
-      "creator": "sahayaleenus"
-    },
-    "tickets_resolved_details": [
-      {
-        "key": "ENG-976925",
-        "summary": "EL9 - Update 5.14 kernel to rocky-5.14.0-687.39.1.el9_8 kernel"
-      },
-      {
-        "key": "ENG-977049",
-        "summary": "Release gold image main-master-rhel9.8-14.0.0"
-      },
-      {
-        "key": "ENG-979110",
-        "summary": "PC : Release gold image main-master-rhel9.8-12.0.0"
-      },
-      {
-        "key": "ENG-978562",
-        "summary": "Port mitigations=off,eibrs option for 5.14.0-687.39.1.el9_8 "
-      }
-    ],
-    "main_ticket_summary": "Release gold image main-ganges-7.6-rhel9.8-14.0.0",
-    "previous_release": {
-      "goldimage_version": "main-ganges-7.6-rhel9.8-13.0.0",
-      "type": "AOS",
-      "main_ticket": "ENG-970951",
-      "release_pr_link": "https://github.com/nutanix-core/aos-goldimage-os/pull/2546",
-      "associated_prs": [
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2454",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2501",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2504",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2505",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2512",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2513",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2524",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2534",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2533",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2535",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2539",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2541",
-        "https://github.com/nutanix-core/aos-goldimage-os/pull/2543",
-        "https://github.com/nutanix-core/aos-goldimage-kernel/pull/561",
-        "https://github.com/nutanix-core/aos-goldimage-kernel/pull/551",
-        "https://github.com/nutanix-core/aos-goldimage-kernel/pull/566"
-      ],
-      "ci_cvm": {
-        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/29932",
-        "state": "success",
-        "description": "Your tests passed on CircleCI Enterprise!",
-        "created_at": "2026-08-27T09:30:59Z",
-        "updated_at": "2026-08-27T09:30:59Z",
-        "context": "ci/circleci_enterprise: postmerge_gi_cvm_x86",
-        "creator": "sahayaleenus"
-      },
-      "ci_pcvm": {
-        "url": "https://circleci4.corp.p10y.ntnxdpro.com/gh/nutanix-core/aos-goldimage-os/29931",
-        "state": "success",
-        "description": "Your tests passed on CircleCI Enterprise!",
-        "created_at": "2026-08-27T09:31:22Z",
-        "updated_at": "2026-08-27T09:31:22Z",
+        "created_at": "2026-11-06T07:02:37Z",
+        "updated_at": "2026-11-06T07:02:37Z",
         "context": "ci/circleci_enterprise: postmerge_gi_pcvm_x86",
         "creator": "sahayaleenus"
       }

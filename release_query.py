@@ -65,11 +65,12 @@ from src.logger import Log
 from tools.mcp_client import load_mcp_config
 from tools.mcp_client import call_tool as _mcp_call_tool, _get_env, validate_mcp_tokens
 from tools.mcp_confluence_client import upload_releases
-from tools.mcp_github_client import fetch_postmerge_ci
+from tools.mcp_github_client import fetch_postmerge_ci, _github_rest_get
 from tools.mcp_sourcegraph_client import TOOL_PREFIX
 from tools.mcp_client import load_mcp_config
 from tools.mcp_confluence_client import (
         get_confluence_page_releases, parse_date as _conf_parse_date,
+        _version_looks_like_pc,
     )
 from tools.mcp_confluence_client import TABLE_COLUMNS
 from src.formatter import _compute_maxcolwidths
@@ -1383,6 +1384,14 @@ def _extract_heading_versions(title_clean):
         heading_pc = pc_part.strip()
         return {"aos": _clean_version(heading_aos), "pc": _clean_version(heading_pc)}
 
+    # PC-only release PR: "PC : Release gold image <version>"
+    pc_only = re.match(
+        r"(?i)^PC\s*:\s*(?:Release\s+gold\s+image\s+)?(.+)$",
+        title_clean,
+    )
+    if pc_only and "release gold image" in title_clean.lower():
+        return {"aos": None, "pc": _clean_version(pc_only.group(1).strip())}
+
     # Strip prefix for remaining cases
     single = re.sub(r"(?i)^release\s+gold\s+image\s+", "", title_clean).strip()
     single = re.sub(r"\s*\(#\d+\)$", "", single).strip()
@@ -1426,6 +1435,357 @@ def _extract_num_suffix(v):
     return m.group(1) if m else None
 
 
+# "PR's included in GI" and "PR's included in the GI" both appear on release CRs.
+# The apostrophe may be ASCII (') or a curly quote (’). CVM and PCVM are
+# sometimes separate commits; each may use either wording.
+_APOSTROPHE = r"['\u2019\u2018]"
+_ASSOCIATED_PRS_RE = re.compile(
+    rf"(?:PR{_APOSTROPHE}?s?|CRs?)\s+included\s+in\s+(?:the\s+)?GI\s*[:;]\s*"
+    r"(.*?)(?=\n\s*\n|\nChange-Id:|\nEpic\b|\nSigned-off-by:|\nTarget\b|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+_RELEASE_TITLE_RE = re.compile(
+    r"^(?:Revert\s+\"?)?(?:Release|PC\s*:)",
+    re.IGNORECASE,
+)
+
+
+def _urls_in(text):
+    prs = []
+    seen = set()
+    for url in re.findall(r"https?://[^\s\]\)>]+", text or ""):
+        url = url.rstrip(".,)")
+        if url not in seen:
+            seen.add(url)
+            prs.append(url)
+    return prs
+
+
+def _extract_associated_prs(message, release_type=None):
+    """Return GitHub PR URLs from a release commit's included-PR section.
+
+    CVM and PCVM share this list. A combined CR may label the URLs with
+    ``AOS -`` and ``PC -``, but those labels do not create two lists: every
+    URL in the section is kept for both components. ``release_type`` is
+    accepted so callers can pass the component they are building.
+    """
+    del release_type
+    if not message:
+        return []
+    match = _ASSOCIATED_PRS_RE.search(message)
+    if not match:
+        return []
+    return _urls_in(match.group(1))
+
+
+def _tickets_from_message(message):
+    """ENG keys in a Tickets Resolved section, in order, without the Epic."""
+    if not message:
+        return []
+    match = re.search(
+        r"Tickets?\s+Resolved\s*:\s*(.*?)"
+        r"(?=\n\s*\n|\nEpic\b|\nTarget\b|\nGI\b|\nPR['\u2019]|\nChange-Id:|\Z)",
+        message,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not match:
+        return []
+    ordered = []
+    seen = set()
+    for key in re.findall(r"ENG-\d+", match.group(1)):
+        if key not in seen:
+            seen.add(key)
+            ordered.append(key)
+    return ordered
+
+
+def _extract_release_pr_link(message, release_type, fallback=""):
+    """Pick the release PR URL for CVM (AOS) or PCVM (PC).
+
+    Labeled lines (``Release PR for CVM`` / ``Release PR for PCVM``) win.
+    A combined master CR instead lists two ``GI Release PR`` lines, CVM
+    then PCVM. The line that matches this component's GitHub PR is used.
+    One ``GI Release PR`` line is shared by both components.
+    """
+    if not message:
+        return fallback
+    is_pc = (release_type or "").upper() == "PC"
+    if is_pc:
+        labeled = (
+            r"(?:Release\s+PR\s+for\s+(?:PCVM|PC)|(?:PCVM|PC)\s+Release\s+PR)"
+            r"\s*:\s*(https?://\S+)"
+        )
+    else:
+        labeled = (
+            r"(?:Release\s+PR\s+for\s+(?:CVM|AOS)|(?:CVM|AOS)\s+Release\s+PR)"
+            r"\s*:\s*(https?://\S+)"
+        )
+    match = re.search(labeled, message, re.IGNORECASE)
+    if match:
+        return match.group(1).rstrip(".,)")
+    gi_urls = [
+        url.rstrip(".,)")
+        for url in re.findall(
+            r"GI\s+Release\s+PR\s*:\s*(https?://\S+)", message, re.IGNORECASE)
+    ]
+    fallback = (fallback or "").rstrip(".,)")
+    if len(gi_urls) >= 2:
+        if fallback and fallback in gi_urls:
+            return fallback
+        return gi_urls[1] if is_pc else gi_urls[0]
+    if gi_urls:
+        return gi_urls[0]
+    return fallback
+
+
+def _gerrit_revs_for_target(target, release_type):
+    """Map a Target Release value to Gerrit branch names for this component."""
+    target = (target or "").strip().strip(",")
+    if not target or target.lower() in ("master", "main", "n/a"):
+        return []
+    is_pc = (release_type or "").upper() == "PC"
+    if target.lower().startswith("ganges-"):
+        names = [target]
+        if is_pc and not target.endswith("-pc"):
+            names.insert(0, target + "-pc")
+        elif not is_pc and target.endswith("-pc"):
+            names.insert(0, target[:-3])
+        return names
+    ver = target[3:] if target.lower().startswith("pc.") else target
+    if not re.match(r"^\d+(?:\.\d+)+$", ver):
+        return []
+    aos_rev = f"ganges-{ver}-stable"
+    pc_rev = f"ganges-{ver}-stable-pc"
+    return [pc_rev, aos_rev] if is_pc else [aos_rev, pc_rev]
+
+
+def _search_gerrit_commits_for_version(version, github_message, release_type):
+    """Find a component's Gerrit release commit when it is not on the prefetched branches.
+
+    Separate CVM and PCVM release commits often land on the fix-version branch
+    named in ``Target Release`` (for example ``ganges-7.6.1-stable-pc``), which
+    is not always one of the newest Jira fix-version branches.
+    """
+    cache = getattr(_search_gerrit_commits_for_version, "_cache", None)
+    if cache is None:
+        cache = {}
+        _search_gerrit_commits_for_version._cache = cache
+    key = (version, (release_type or "").upper())
+    if key in cache:
+        return cache[key]
+
+    target_match = re.search(
+        r"Target\s+Release\s*:\s*(\S+)", github_message or "", re.IGNORECASE)
+    revs = _gerrit_revs_for_target(
+        target_match.group(1) if target_match else "", release_type)
+    found = []
+    if revs and DEFAULT_REPO and version:
+        escaped_repo = re.escape(DEFAULT_REPO)
+        seen = set()
+        for rev in revs:
+            query = (
+                f'type:commit repo:^{escaped_repo}$ rev:{rev} '
+                f'message:"{version}"'
+            )
+            for commit in _sg_stream_search(query, count=5):
+                oid = commit.get("commit") or commit.get("title")
+                if oid in seen:
+                    continue
+                seen.add(oid)
+                found.append(commit)
+        if found:
+            Log.info(
+                f"[{release_type}] Found {len(found)} Gerrit commit(s) for "
+                f"{version} on {', '.join(revs)}"
+            )
+    cache[key] = found
+    return found
+
+
+def _is_release_title(title):
+    """True for a GoldImage release commit, including a revert of one."""
+    title = re.sub(r"\s*\(#\d+\)\s*$", "", title or "").strip().strip('"')
+    return bool(_RELEASE_TITLE_RE.match(title))
+
+
+def _github_api_repo():
+    """``github.com/org/repo`` → ``org/repo`` for the GitHub REST API."""
+    repo = re.sub(r"^https?://", "", (GITHUB_REPO or "")).strip("/")
+    if repo.startswith("github.com/"):
+        repo = repo[len("github.com/"):]
+    return repo
+
+
+def _discover_shared_associated_prs(head_sha):
+    """Non-release PRs merged since the previous release, up to this commit.
+
+    Separate CVM and PCVM release PRs often omit the included-PR section.
+    The shared list is every other PR merged after the previous release
+    commit. Release commits stacked together at this cut (the CVM PR and
+    the PC PR) are not part of that list and are not the previous boundary.
+    """
+    cache = getattr(_discover_shared_associated_prs, "_cache", None)
+    if cache is None:
+        cache = {}
+        _discover_shared_associated_prs._cache = cache
+    if head_sha in cache:
+        return list(cache[head_sha])
+
+    api_repo = _github_api_repo()
+    found = []
+    if api_repo and head_sha:
+        history = _github_rest_get(
+            f"/repos/{api_repo}/commits?sha={head_sha}&per_page=100"
+        ) or []
+        seen_content = False
+        base_sha = ""
+        for commit in history:
+            sha = commit.get("sha") or ""
+            message = ((commit.get("commit") or {}).get("message") or "")
+            title = message.split("\n")[0]
+            if sha == head_sha:
+                continue
+            if _is_release_title(title):
+                if seen_content:
+                    base_sha = sha
+                    break
+                continue
+            seen_content = True
+        if not base_sha:
+            Log.info(
+                f"No previous release commit before {head_sha[:7]}; "
+                "associated PR list left empty"
+            )
+        else:
+            comparison = _github_rest_get(
+                f"/repos/{api_repo}/compare/{base_sha}...{head_sha}"
+            ) or {}
+            seen = set()
+            for commit in comparison.get("commits") or []:
+                message = ((commit.get("commit") or {}).get("message") or "")
+                title = message.split("\n")[0]
+                if _is_release_title(title):
+                    continue
+                # A cherry-pick keeps the original "(#123)" and GitHub appends
+                # the PR that actually merged to this branch as the last one.
+                nums = re.findall(r"\(#(\d+)\)", title)
+                if not nums:
+                    continue
+                url = f"https://{GITHUB_REPO}/pull/{nums[-1]}"
+                if url not in seen:
+                    seen.add(url)
+                    found.append(url)
+            if comparison.get("total_commits", 0) > len(comparison.get("commits") or []):
+                Log.info(
+                    f"Associated PR compare {base_sha[:7]}...{head_sha[:7]} "
+                    "was truncated by the GitHub API"
+                )
+    cache[head_sha] = list(found)
+    return found
+
+
+def _reuse_shared_associated_prs(rows):
+    """Give separate CVM and PCVM release rows the same included-PR list.
+
+    When one commit has the list, copy it to the sibling from the same
+    commit or the same merge day. When neither commit has it, both rows
+    get the non-release PRs merged since the previous release.
+    """
+    groups = {}
+    for row in rows:
+        commit = row.get("commit") or ""
+        day = row.get("github_date") or ""
+        if commit:
+            groups.setdefault(("commit", commit), []).append(row)
+        if day and day != "N/A":
+            groups.setdefault(("day", day), []).append(row)
+
+    filled = set()
+    for group in groups.values():
+        aos_rows = [r for r in group if r.get("type") == "AOS"]
+        pc_rows = [r for r in group if r.get("type") == "PC"]
+        if len(aos_rows) != 1 or len(pc_rows) != 1:
+            continue
+        aos_row, pc_row = aos_rows[0], pc_rows[0]
+        pair = (id(aos_row), id(pc_row))
+        if pair in filled:
+            continue
+        aos_prs = aos_row.get("associated_prs") or []
+        pc_prs = pc_row.get("associated_prs") or []
+        if aos_prs and not pc_prs:
+            pc_row["associated_prs"] = list(aos_prs)
+            filled.add(pair)
+            Log.info(
+                f"[PC] Using {len(aos_prs)} associated PR(s) from "
+                f"{aos_row.get('goldimage_version')} for "
+                f"{pc_row.get('goldimage_version')} "
+                f"(separate CVM/PCVM release PRs share the same list)"
+            )
+        elif pc_prs and not aos_prs:
+            aos_row["associated_prs"] = list(pc_prs)
+            filled.add(pair)
+            Log.info(
+                f"[AOS] Using {len(pc_prs)} associated PR(s) from "
+                f"{pc_row.get('goldimage_version')} for "
+                f"{aos_row.get('goldimage_version')} "
+                f"(separate CVM/PCVM release PRs share the same list)"
+            )
+        elif aos_prs and pc_prs and list(aos_prs) != list(pc_prs):
+            # A combined CR sometimes omits a URL under one heading.
+            # Both components still shipped the same master commits.
+            shared = list(aos_prs)
+            seen = set(shared)
+            for url in pc_prs:
+                if url not in seen:
+                    seen.add(url)
+                    shared.append(url)
+            aos_row["associated_prs"] = list(shared)
+            pc_row["associated_prs"] = list(shared)
+            filled.add(pair)
+            Log.info(
+                f"Using {len(shared)} associated PR(s) for "
+                f"{aos_row.get('goldimage_version')} and "
+                f"{pc_row.get('goldimage_version')} "
+                "(separate CVM/PCVM release PRs share this list)"
+            )
+        elif not aos_prs and not pc_prs:
+            from_aos = _discover_shared_associated_prs(
+                aos_row.get("commit") or "")
+            from_pc = _discover_shared_associated_prs(
+                pc_row.get("commit") or "")
+            shared = list(from_aos)
+            seen = set(shared)
+            for url in from_pc:
+                if url not in seen:
+                    seen.add(url)
+                    shared.append(url)
+            if not shared:
+                continue
+            aos_row["associated_prs"] = list(shared)
+            pc_row["associated_prs"] = list(shared)
+            filled.add(pair)
+            Log.info(
+                f"Using {len(shared)} associated PR(s) for "
+                f"{aos_row.get('goldimage_version')} and "
+                f"{pc_row.get('goldimage_version')} "
+                "(separate CVM/PCVM release PRs share this list)"
+            )
+
+    for row in rows:
+        if row.get("associated_prs"):
+            continue
+        shared = _discover_shared_associated_prs(row.get("commit") or "")
+        if not shared:
+            continue
+        row["associated_prs"] = list(shared)
+        Log.info(
+            f"[{row.get('type')}] Using {len(shared)} associated PR(s) "
+            f"merged since the previous release for "
+            f"{row.get('goldimage_version')} "
+            "(separate CVM/PCVM release PRs share this list)"
+        )
+
+
 def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
                               github_message, release_type="AOS"):
     """Match the best Gerrit commit for a single version and extract changelog fields.
@@ -1437,6 +1797,12 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
     *release_type* ("AOS" or "PC") is used to prefer Gerrit commits whose
     title matches the component — e.g. ``PC : Release gold image ...`` for PC,
     and non-PC-prefixed titles for AOS.
+
+    CVM and PCVM may be separate Gerrit commits (and separate GitHub release
+    PRs) instead of one combined ``AOS / PC :`` line. Each commit is matched
+    on its own. When a commit lists ``Release PR for CVM`` and
+    ``Release PR for PCVM``, the URL for this component is used. The included
+    PR list is parsed from either ``included in GI`` or ``included in the GI``.
 
     Returns dict with keys: release_pr_link, gerrit_cr_url, gerrit_date,
     tickets_resolved, associated_prs, commit_message.
@@ -1451,29 +1817,18 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
             "commit_message": github_message,
         }
 
-    # Initial values from the GitHub commit message (fallback)
-    tickets_match = re.search(
-        r'Tickets?\s+Resolved\s*:\s*(.+?)(?:\n|$)', github_message, re.IGNORECASE)
-    tickets_resolved = (
-        [t.strip() for t in tickets_match.group(1).split(",") if t.strip()]
-        if tickets_match else []
-    )
+    # Initial values from this component's GitHub commit (fallback).
+    tickets_resolved = _tickets_from_message(github_message)
 
-    associated_prs = []
-    prs_block = re.search(
-        r"PR'?s?\s+included\s+in\s+GI\s*[:;](.*?)(?:\n\n|\nChange-Id:|\nEpic|\nTarget|\Z)",
-        github_message, re.IGNORECASE | re.DOTALL)
-    if prs_block:
-        for line in prs_block.group(1).strip().split("\n"):
-            line = line.strip().lstrip("-").strip()
-            if line and ("github.com" in line or line.startswith("http")):
-                associated_prs.append(line)
+    associated_prs = _extract_associated_prs(github_message, release_type)
 
     pr_num_match = re.search(r'\(#(\d+)\)\s*$', github_message.split("\n")[0])
     release_pr_link = (
         f"https://{GITHUB_REPO}/pull/{pr_num_match.group(1)}"
         if pr_num_match else ""
     )
+    release_pr_link = _extract_release_pr_link(
+        github_message, release_type, release_pr_link)
 
     # Score Gerrit commits against this single version
     _is_pc = release_type.upper() == "PC"
@@ -1510,7 +1865,10 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
 
     best_gc = None
     best_score = 0
-    for gc in gerrit_commits:
+    # Exact version match scores >= 100. A weaker suffix hit can be a
+    # different branch's release (master 17.0.1 vs ganges 17.0.1).
+    # Look up the Target Release branch before accepting that.
+    for gc in gerrit_commits or []:
         gc_title = gc.get("title", "")
         if gc_title in excluded_titles:
             continue
@@ -1518,6 +1876,16 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
         if s > best_score:
             best_score = s
             best_gc = gc
+    if best_score < 100:
+        for gc in _search_gerrit_commits_for_version(
+                version, github_message, release_type):
+            gc_title = gc.get("title", "")
+            if gc_title in excluded_titles:
+                continue
+            s = _score(gc_title)
+            if s > best_score:
+                best_score = s
+                best_gc = gc
 
     gerrit_cr_url = ""
     gerrit_date = None
@@ -1525,26 +1893,23 @@ def _match_gerrit_and_extract(version, gerrit_commits, excluded_titles,
         gerrit_cr_url = best_gc.get("url", "")
         gerrit_date = best_gc.get("date")
         gc_msg = best_gc.get("message", "")
-        tm = re.search(r'Tickets?\s+Resolved\s*:\s*(.+?)(?:\n|$)',
-                       gc_msg, re.IGNORECASE)
-        if tm:
-            tickets_resolved = [
-                t.strip() for t in tm.group(1).split(",") if t.strip()]
-        pb = re.search(
-            r"PR'?s?\s+included\s+in\s+GI\s*[:;](.*?)(?:\n\n|\nChange-Id:|\Z)",
-            gc_msg, re.IGNORECASE | re.DOTALL)
-        if pb:
-            prs_from_gerrit = []
-            for line in pb.group(1).strip().split("\n"):
-                line = line.strip().lstrip("-").strip()
-                if line and ("github.com" in line or line.startswith("http")):
-                    prs_from_gerrit.append(line)
-            if prs_from_gerrit:
-                associated_prs = prs_from_gerrit
-        rp = re.search(r'GI\s+Release\s+PR\s*:\s*(https?://\S+)',
-                       gc_msg, re.IGNORECASE)
-        if rp:
-            release_pr_link = rp.group(1)
+        gerrit_tickets = _tickets_from_message(gc_msg)
+        # A combined CR lists CVM and PCVM tickets on one line. Keep the
+        # keys that belong to this component's GitHub release PR.
+        if (
+            gerrit_tickets
+            and tickets_resolved
+            and set(tickets_resolved) < set(gerrit_tickets)
+        ):
+            keep = set(tickets_resolved)
+            tickets_resolved = [t for t in gerrit_tickets if t in keep]
+        elif gerrit_tickets:
+            tickets_resolved = gerrit_tickets
+        prs_from_gerrit = _extract_associated_prs(gc_msg, release_type)
+        if prs_from_gerrit:
+            associated_prs = prs_from_gerrit
+        release_pr_link = _extract_release_pr_link(
+            gc_msg, release_type, release_pr_link)
 
     return {
         "release_pr_link": release_pr_link,
@@ -1627,13 +1992,33 @@ def parse_releases(server_key, github_commits, gerrit_commits, github_epics, bra
         aos_validation = None
         pc_validation = None
 
-        if heading_aos or file_aos:
+        # A separate CVM or PCVM release commit still carries the other
+        # component's previous VERSION_GI in variables.sh. The heading names
+        # the component this commit actually releases.
+        heading_parsed = bool(heading_aos or heading_pc)
+        if heading_aos or (file_aos and not heading_parsed):
             aos_validation = validate_version_with_jira(heading_aos, file_aos, "aos")
-        if heading_pc or file_pc:
+        if heading_pc or (file_pc and not heading_parsed):
             pc_validation = validate_version_with_jira(heading_pc, file_pc, "pc")
 
         aos_version = aos_validation["confirmed_version"] if aos_validation else None
         pc_version = pc_validation["confirmed_version"] if pc_validation else None
+
+        # Master PC titles have no "ganges-pc" or "-pc." marker. If one is
+        # still classified as AOS, move it to PC before any row is built.
+        if aos_version and _version_looks_like_pc(aos_version):
+            recovered = re.sub(
+                r"(?i)^pc\s*:\s*(?:release\s+gold\s+image\s+)?",
+                "",
+                aos_version,
+            ).strip()
+            Log.error(
+                f"  PC release classified as AOS ({aos_version}); "
+                f"keeping it as PC ({recovered or aos_version})"
+            )
+            if not pc_version:
+                pc_version = recovered or aos_version
+            aos_version = None
 
         if not aos_version and not pc_version:
             Log.info(f"  Skipping {commit_sha[:8]}: no version confirmed")
@@ -1760,6 +2145,9 @@ def parse_releases(server_key, github_commits, gerrit_commits, github_epics, bra
                 row_data["gi_tarball_url"] = urls["gi_tarball"]
             row_data.update(_pc_extra)
             rows.append(row_data)
+
+    # Separate CVM and PCVM release PRs share one associated-PR list.
+    _reuse_shared_associated_prs(rows)
 
     if mismatches:
         Log.info(f"Version mismatches detected: {len(mismatches)} (heading vs variables.sh)")
@@ -3061,8 +3449,9 @@ Examples:
     parser.add_argument("--force-publish-endor", action="store_true",
                         help="Force republish to endor even if already present")
     parser.add_argument("--force-rebuild-confluence", action="store_true",
-                        help="Force Confluence table rebuild; also keep one latest release "
-                             "in pipeline for Hoth/SFTP re-upload even when no new releases")
+                        help="Keep one latest release in the pipeline for Hoth/SFTP "
+                             "re-upload when Confluence has nothing newer. Existing "
+                             "Confluence rows are not rewritten")
     _default_rpm_dir = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "releases"
     )
@@ -3132,7 +3521,8 @@ Examples:
 
     if effective_count == 0 and args.force_rebuild_confluence:
         Log.info("No new releases found, but --force-rebuild-confluence is set; "
-                 "processing latest release for rebuild/re-upload flow.")
+                 "processing latest release for Hoth/SFTP re-upload. "
+                 "Existing Confluence rows are not rewritten.")
         effective_count = 1
 
     if effective_count == 0:

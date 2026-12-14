@@ -9,7 +9,9 @@ Features:
     by branch version + RHEL version (e.g. "Master-el9", "Modern STS - 7.6",
     "PC.7.6", "Master-RHEL9.6")
   - Deduplication: reads existing table rows, skips versions already present
-  - Sorted rebuild: all rows sorted by merge date (newest first)
+  - Append only: new rows are inserted into the existing table. Existing
+    row HTML, column layout, and the rest of the page are left unchanged
+    for every branch.
   - Supports both markdown and storage-format output
 
 Usage:
@@ -22,7 +24,7 @@ Usage:
   # Dry-run: show what would be uploaded without writing
   python3 tools/mcp_confluence_client.py --input-json /tmp/releases.json --branch master --dry-run
 
-  # Force rebuild: rewrite the entire table even if no new rows
+  # --force-rebuild does not rewrite existing rows. New versions are still appended.
   python3 tools/mcp_confluence_client.py --input-json /tmp/releases.json --branch master --force-rebuild
 
 Environment (from tools/.env):
@@ -35,6 +37,8 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime
 
 try:
@@ -1120,6 +1124,361 @@ def get_confluence_page_releases(server_key, parent_id, branch, release_type,
 
 
 # ---------------------------------------------------------------------------
+# Storage read / append — existing rows are never rewritten
+# ---------------------------------------------------------------------------
+
+def _confluence_request(method, path, payload=None):
+    """Call the Confluence REST API. Storage HTML from MCP is not reliable."""
+    token = _get_env("CONFLUENCE_TOKEN")
+    base = (_get_env("CONFLUENCE_BASE_URL")
+            or "https://confluence.eng.nutanix.com:8443").rstrip("/")
+    if not token:
+        raise RuntimeError(
+            "CONFLUENCE_TOKEN is not set; refusing to change a Confluence page")
+    url = base + path
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    }
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(
+            f"Confluence {method} failed: HTTP {e.code} {detail}") from e
+
+
+def fetch_page_storage(page_id):
+    """Return the page title, version, and storage HTML."""
+    data = _confluence_request(
+        "GET",
+        f"/rest/api/content/{page_id}?expand=body.storage,version,title",
+    )
+    html = (((data.get("body") or {}).get("storage") or {}).get("value")) or ""
+    version = ((data.get("version") or {}).get("number")) or 1
+    return {
+        "html": html,
+        "version": int(version),
+        "title": data.get("title") or "",
+    }
+
+
+def update_page_storage_rest(page_id, title, html, version, comment):
+    """Write storage HTML back. Caller must pass HTML that still contains
+    every pre-existing row unchanged."""
+    payload = {
+        "id": str(page_id),
+        "type": "page",
+        "title": title,
+        "status": "current",
+        "version": {
+            "number": int(version) + 1,
+            "message": comment or "Release table update",
+        },
+        "body": {
+            "storage": {
+                "value": html,
+                "representation": "storage",
+            },
+        },
+    }
+    _confluence_request("PUT", f"/rest/api/content/{page_id}", payload)
+
+
+_TABLE_RE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
+_TBODY_OPEN_RE = re.compile(r"<tbody\b[^>]*>", re.IGNORECASE)
+_TBODY_CLOSE_RE = re.compile(r"</tbody>", re.IGNORECASE)
+_TR_RE = re.compile(r"<tr\b[^>]*>.*?</tr>", re.IGNORECASE | re.DOTALL)
+_TH_RE = re.compile(r"<th\b[^>]*>(.*?)</th>", re.IGNORECASE | re.DOTALL)
+_TD_RE = re.compile(r"<td\b[^>]*>(.*?)</td>", re.IGNORECASE | re.DOTALL)
+
+
+def _html_text(text):
+    """Visible text of an HTML fragment, including link text and ticket keys."""
+    cleaned = re.sub(r"<[^>]+>", " ", text or "")
+    cleaned = (cleaned.replace("&amp;", "&").replace("&lt;", "<")
+               .replace("&gt;", ">").replace("&nbsp;", " "))
+    return " ".join(cleaned.split())
+
+
+def _locate_release_table(html):
+    """Return (start, end, table_html) for the GoldImage release table."""
+    for match in _TABLE_RE.finditer(html or ""):
+        table = match.group(0)
+        if _header_columns_from_table(table):
+            return match.start(), match.end(), table
+    return None
+
+
+def _release_table_parts(table_html):
+    """Split a release table into (before_tbody_body, tbody_inner, after).
+
+    ``tbody_inner`` is the exact original text between ``<tbody>`` and
+    ``</tbody>``. Callers insert new rows without editing that text.
+    """
+    open_match = _TBODY_OPEN_RE.search(table_html)
+    close_match = _TBODY_CLOSE_RE.search(table_html)
+    if not open_match or not close_match or close_match.start() < open_match.end():
+        return None
+    return (
+        table_html[:open_match.end()],
+        table_html[open_match.end():close_match.start()],
+        table_html[close_match.start():],
+    )
+
+
+def _header_columns_from_table(table_html):
+    thead = re.search(r"<thead\b[^>]*>(.*?)</thead>", table_html,
+                      re.IGNORECASE | re.DOTALL)
+    source = thead.group(1) if thead else table_html
+    cols = [_html_text(value) for value in _TH_RE.findall(source)]
+    if len(cols) >= 5 and any("goldimage" in col.lower() for col in cols):
+        return cols
+    return None
+
+
+def _versions_in_tbody(tbody_inner, columns):
+    """Collect normalized goldimage versions already stored in the table."""
+    version_idx = _version_col_from_columns(columns) if columns else 0
+    versions = set()
+    for tr in _TR_RE.findall(tbody_inner or ""):
+        texts = [_html_text(td) for td in _TD_RE.findall(tr)]
+        if not texts:
+            continue
+        candidates = []
+        if version_idx < len(texts):
+            candidates.append(texts[version_idx])
+        inferred = _extract_version_from_row(texts)
+        if inferred:
+            candidates.append(inferred)
+        for ver in candidates:
+            normalized = _normalize_version(ver)
+            if normalized:
+                versions.add(normalized)
+    return versions
+
+
+def _cells_to_tr(cells, columns):
+    url_cols = _url_cols_from_columns(columns)
+    ticket_cols = _ticket_cols_from_columns(columns)
+    parts = ["<tr>"]
+    for idx, cell in enumerate(cells):
+        parts.append(_build_td(
+            cell,
+            is_ticket=(idx in ticket_cols),
+            is_url=(idx in url_cols),
+        ))
+    parts.append("</tr>")
+    return "".join(parts)
+
+
+def _tbody_insert_offset(tbody_inner):
+    """Where a new data row belongs inside ``tbody_inner``.
+
+    Confluence editor tables keep the column heading as the first body
+    row (``<th>`` cells, no ``<thead>``). Inserting at offset 0 puts the
+    new release above that heading. A table with a real ``<thead>`` has
+    no heading in the body, so the offset stays 0.
+    """
+    body = tbody_inner or ""
+    match = _TR_RE.search(body)
+    if not match or body[:match.start()].strip():
+        return 0
+    cols = [_html_text(value) for value in _TH_RE.findall(match.group(0))]
+    if len(cols) >= 5 and any("goldimage" in col.lower() for col in cols):
+        return match.end()
+    return 0
+
+
+def splice_new_rows_into_storage(html, new_trs):
+    """Insert ``new_trs`` at the top of the GoldImage data rows.
+
+    Returns the updated page HTML. Every pre-existing character outside
+    the insertion point, including existing ``<tr>`` blocks, is unchanged.
+    Returns None when the page has no GoldImage table.
+    Raises RuntimeError when a GoldImage table cannot be updated safely.
+    """
+    if not new_trs:
+        return html
+    located = _locate_release_table(html)
+    if not located:
+        return None
+    start, end, table = located
+    parts = _release_table_parts(table)
+    if not parts:
+        raise RuntimeError(
+            "Release table has no tbody; refusing to rewrite existing rows")
+    before, tbody_inner, after = parts
+    offset = _tbody_insert_offset(tbody_inner)
+    updated_table = (
+        before
+        + tbody_inner[:offset]
+        + "".join(new_trs)
+        + tbody_inner[offset:]
+        + after
+    )
+    updated = html[:start] + updated_table + html[end:]
+    kept = (tbody_inner[:offset], tbody_inner[offset:])
+    if html[:start] != updated[:start] or any(part and part not in updated for part in kept):
+        raise RuntimeError(
+            "Refusing to update: existing table content would change")
+    for tr in _TR_RE.findall(tbody_inner):
+        if tr not in updated:
+            raise RuntimeError(
+                "Refusing to update: an existing row would change")
+    return updated
+
+
+def _is_placeholder_body(html):
+    if "<table" in (html or "").lower():
+        return False
+    text = _strip_html(html or "").strip().lower()
+    return text == "" or "table pending" in text
+
+
+# Master PC titles are "PC : Release gold image main-master-..." and do not
+# contain "ganges-pc" or "-pc.". Those still must never land on a CVM page.
+_PC_VERSION_RE = re.compile(
+    r"(?:^pc\s*:)|ganges-pc|(?:^|[-_/])pc\.",
+    re.IGNORECASE,
+)
+
+
+def _version_looks_like_pc(version):
+    """True when a GoldImage version string is a PC release, not CVM."""
+    return bool(_PC_VERSION_RE.search(str(version or "")))
+
+
+def _row_rejected_for_page(row, release_type, version_text=""):
+    """Refuse a PC release on the CVM page, and a CVM release on the PC page.
+
+    Returns a reason string, or "" when the row may be written.
+    """
+    rtype = (release_type or "AOS").upper()
+    row_type = str((row or {}).get("type") or "").upper()
+    version = version_text or str(
+        (row or {}).get("goldimage_version", (row or {}).get("ver", "")) or ""
+    )
+    looks_pc = _version_looks_like_pc(version)
+    if rtype == "AOS" and (row_type == "PC" or looks_pc):
+        return f"PC release refused on CVM page: {version or row_type or 'unknown'}"
+    if rtype == "PC" and row_type == "AOS" and not looks_pc:
+        return f"CVM release refused on PC page: {version or row_type or 'unknown'}"
+    return ""
+
+
+def _build_new_cells(rows, columns, server_key, branch, existing_versions,
+                     release_type):
+    """Map incoming releases into ``columns``. Does not read or edit existing cells."""
+    include_tarball = _needs_gi_tarball(branch, release_type)
+    has_pc_releases_col = any(_release_column_kind(c) == "pc" for c in columns) if columns else False
+    has_aos_releases_col = any(_release_column_kind(c) == "aos" for c in columns) if columns else False
+    has_generic_releases_col = any(
+        _release_column_kind(c) == "generic" for c in columns
+    ) if columns else False
+    version_idx = _version_col_from_columns(columns) if columns else 0
+    fix_version_cache = {}
+    new_cells = []
+    skipped = 0
+    rejected = 0
+    seen = set(existing_versions)
+
+    for row in rows:
+        reason = _row_rejected_for_page(row, release_type)
+        if reason:
+            Log.error(f"  SKIP (wrong table): {reason}")
+            rejected += 1
+            continue
+        if columns:
+            row_type = str(row.get("type", "")).upper()
+            pc_release_value = ""
+            aos_release_value = str(
+                row.get("aos_release", row.get("AOS_release", ""))
+            ).strip()
+            jira_branch_equiv_value = _extract_jira_branch_equiv_from_row(row)
+            use_jira_branch_equiv_release = (
+                preserves_confluence_layout(branch) or bool(jira_branch_equiv_value)
+            )
+            if row_type == "PC" and (has_pc_releases_col or has_generic_releases_col):
+                pc_release_value = str(
+                    row.get("pc_release", row.get("PC_release", "")) or ""
+                ).strip()
+                if use_jira_branch_equiv_release and jira_branch_equiv_value:
+                    pc_release_value = jira_branch_equiv_value
+                elif not pc_release_value:
+                    pc_release_value = _extract_jira_branch_equiv_from_row(row)
+                if not pc_release_value:
+                    pc_release_value = _extract_target_release_from_row(row)
+                if not pc_release_value:
+                    pc_release_value = _fetch_epic_fix_version(
+                        server_key,
+                        row.get("main_ticket", "--"),
+                        fix_version_cache,
+                        branch_ver=_extract_branch_version_from_row(row),
+                    )
+            if row_type == "AOS" and use_jira_branch_equiv_release and jira_branch_equiv_value:
+                aos_release_value = jira_branch_equiv_value
+            elif not aos_release_value and row_type == "AOS":
+                aos_release_value = str(
+                    row.get("goldimage_version", row.get("ver", ""))
+                ).strip()
+            generic_release_value = ""
+            if has_generic_releases_col:
+                if row_type == "PC":
+                    generic_release_value = pc_release_value
+                elif row_type == "AOS":
+                    generic_release_value = aos_release_value
+            cells = _row_to_cells_by_columns(
+                row,
+                columns,
+                release_values={
+                    "pc": pc_release_value,
+                    "aos": aos_release_value,
+                    "generic": generic_release_value,
+                },
+            )
+        else:
+            cells = row_to_cells(row, include_tarball=include_tarball)
+
+        ver_value = cells[version_idx] if version_idx < len(cells) else (cells[0] if cells else "")
+        cell_reason = _row_rejected_for_page(row, release_type, ver_value)
+        if cell_reason:
+            Log.error(f"  SKIP (wrong table): {cell_reason}")
+            rejected += 1
+            continue
+        ver_normalized = _normalize_version(ver_value)
+        if ver_normalized and ver_normalized in seen:
+            Log.info(f"  SKIP (exists): {ver_value}")
+            skipped += 1
+            continue
+        Log.info(f"  ADD (new):     {ver_value}")
+        new_cells.append(cells)
+        if ver_normalized:
+            seen.add(ver_normalized)
+    return new_cells, skipped, rejected
+
+
+def _sort_new_cells(cells, columns):
+    date_idx = _date_col_from_columns(columns) if columns else None
+    if date_idx is None:
+        date_idx = _detect_date_column(cells) if cells else None
+    if date_idx is None:
+        return cells
+    return sorted(
+        cells,
+        key=lambda row: parse_date(row[date_idx] if len(row) > date_idx else ""),
+        reverse=True,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Core Upload Logic
 # ---------------------------------------------------------------------------
 
@@ -1141,11 +1500,16 @@ def upload_releases(server_key, parent_id, branch, rows, release_type=None,
     Workflow:
       1. Find the correct target page by matching branch name and RHEL
          version against the existing page hierarchy under *parent_id*.
-      2. Read existing page content and extract table rows.
-      3. Deduplicate: skip any new row whose normalized version already exists.
-      4. Append new rows to existing rows.
-      5. Sort ALL rows by merge date (newest first) and rebuild the table.
-      6. Update the page only if new rows were added (or force_rebuild).
+      2. Read the page storage HTML and the existing GoldImage table.
+      3. Skip any incoming version that is already in that table.
+         Also refuse a PC release on a CVM page, and a CVM release on a
+         PC page, even when the row type was classified wrong.
+      4. Insert only the new rows after the column heading, at the top
+         of the data rows. A heading stored inside tbody is left in place.
+      5. Leave existing row HTML, the header, and the rest of the page
+         unchanged. This applies to every branch, including pages whose
+         column layout differs from the default six-column table.
+      6. Write the page only when at least one new row was added.
     """
     if not rows:
         Log.info("No rows to upload.")
@@ -1162,252 +1526,99 @@ def upload_releases(server_key, parent_id, branch, rows, release_type=None,
     if not page_id:
         raise RuntimeError("Failed to find or create target page")
 
-    page_content = get_page_content(server_key, page_id)
-    existing_versions, existing_cells = extract_existing_versions(page_content)
-    preserve_existing_layout = preserves_confluence_layout(branch)
-    existing_columns = (_extract_existing_columns(page_content)
-                        if preserve_existing_layout else None)
-    version_col_idx = 0
-    if existing_columns:
-        version_col_idx = _version_col_from_columns(existing_columns)
-        preserved_rows = _extract_existing_rows_by_columns(page_content, existing_columns)
-        if preserved_rows:
-            existing_cells = preserved_rows
-            existing_versions = set()
-            for cells in existing_cells:
-                ver_candidates = []
-                if version_col_idx < len(cells):
-                    ver_candidates.append(cells[version_col_idx].strip())
-                inferred = _extract_version_from_row(cells)
-                if inferred:
-                    ver_candidates.append(inferred)
-                for ver in ver_candidates:
-                    if ver and not re.match(r"^[-:]+$", ver):
-                        existing_versions.add(_normalize_version(ver))
-    # Safety guard: never overwrite a populated page when row extraction fails.
-    # This avoids replacing historical rows with only the incoming release set.
-    has_any_content = bool(page_content and page_content.strip())
-    looks_like_existing_table = (
-        "GoldImage Version" in page_content
-        or "<table" in page_content.lower()
-        or re.search(r"^\|.*\|$", page_content, re.MULTILINE) is not None
-    )
-    is_placeholder_page = "table pending" in page_content.lower()
-    is_blank_template = _is_blank_template_table(page_content)
-    if (has_any_content and looks_like_existing_table and not is_placeholder_page
-            and not is_blank_template
-            and not existing_cells and not force_rebuild):
+    storage = fetch_page_storage(page_id)
+    # The REST title is authoritative. Routing can return a redacted title.
+    page_title = storage.get("title") or page_title
+    html = storage.get("html") or ""
+    located = _locate_release_table(html)
+    columns = _header_columns_from_table(located[2]) if located else None
+    if located and not columns:
         raise RuntimeError(
-            f"Safety stop: unable to parse existing rows on page {page_id}; "
-            "aborting update to prevent data loss. Re-run with --force-rebuild "
-            "only after validating page parsing."
-        )
-    Log.info(f"Existing rows on page: {len(existing_cells)} "
-         f"({len(existing_versions)} unique versions)")
+            f"Safety stop: release table on page {page_id} has no usable "
+            "header; refusing to rewrite existing rows")
 
-    include_tarball = _needs_gi_tarball(branch, release_type)
-    fix_version_cache = {}
-    has_pc_releases_col = False
-    has_aos_releases_col = False
-    has_generic_releases_col = False
-    if existing_columns:
-        has_pc_releases_col = any(_release_column_kind(c) == "pc" for c in existing_columns)
-        has_aos_releases_col = any(_release_column_kind(c) == "aos" for c in existing_columns)
-        has_generic_releases_col = any(
-            _release_column_kind(c) == "generic" for c in existing_columns
-        )
-
-    new_cells = []
-    skipped = 0
-    backfilled = 0
-    version_to_row_idx = {}
-    if existing_columns and existing_cells:
-        for idx, row_cells in enumerate(existing_cells):
-            ver_candidates = []
-            if version_col_idx < len(row_cells):
-                ver_candidates.append(row_cells[version_col_idx].strip())
-            inferred = _extract_version_from_row(row_cells)
-            if inferred:
-                ver_candidates.append(inferred)
-            for ver in ver_candidates:
-                nver = _normalize_version(ver)
-                if nver and nver not in version_to_row_idx:
-                    version_to_row_idx[nver] = idx
-
-    release_col_indices = []
-    status_col_indices = []
-    if existing_columns:
-        for i, col in enumerate(existing_columns):
-            kind = _release_column_kind(col)
-            if kind != "none":
-                release_col_indices.append((i, kind))
-            if _header_key(col) in ("status", "state", "mergestatus"):
-                status_col_indices.append(i)
-
-    for row in rows:
-        if existing_columns:
-            row_type = str(row.get("type", "")).upper()
-            pc_release_value = ""
-            aos_release_value = str(
-                row.get("aos_release", row.get("AOS_release", ""))
-            ).strip()
-            jira_branch_equiv_value = _extract_jira_branch_equiv_from_row(row)
-            use_jira_branch_equiv_release = preserves_confluence_layout(branch)
-
-            # Populate PC release value for both explicit PC columns and
-            # generic "Release" columns when handling PC rows.
-            if row_type == "PC" and (has_pc_releases_col or has_generic_releases_col):
-                pc_release_value = str(
-                    row.get("pc_release", row.get("PC_release", "")) or ""
-                ).strip()
-                if use_jira_branch_equiv_release and jira_branch_equiv_value:
-                    pc_release_value = jira_branch_equiv_value
-                elif not pc_release_value:
-                    pc_release_value = _extract_jira_branch_equiv_from_row(row)
-                if not pc_release_value:
-                    pc_release_value = _extract_target_release_from_row(row)
-                if not pc_release_value:
-                    branch_ver = _extract_branch_version_from_row(row)
-                    pc_release_value = _fetch_epic_fix_version(
-                        server_key,
-                        row.get("main_ticket", "--"),
-                        fix_version_cache,
-                        branch_ver=branch_ver,
-                    )
-            if row_type == "AOS" and use_jira_branch_equiv_release and jira_branch_equiv_value:
-                aos_release_value = jira_branch_equiv_value
-            elif not aos_release_value and row_type == "AOS":
-                # AOS rows can safely default to their own release version.
-                aos_release_value = str(
-                    row.get("goldimage_version", row.get("ver", ""))
-                ).strip()
-
-            generic_release_value = ""
-            if has_generic_releases_col:
-                if row_type == "PC":
-                    generic_release_value = pc_release_value
-                elif row_type == "AOS":
-                    generic_release_value = aos_release_value
-
-            cells = _row_to_cells_by_columns(
-                row,
-                existing_columns,
-                release_values={
-                    "pc": pc_release_value,
-                    "aos": aos_release_value,
-                    "generic": generic_release_value,
-                },
-            )
-        else:
-            cells = row_to_cells(row, include_tarball=include_tarball)
-        ver_idx = version_col_idx if existing_columns else 0
-        ver_value = cells[ver_idx] if ver_idx < len(cells) else (cells[0] if cells else "")
-        ver_normalized = _normalize_version(ver_value)
-        if ver_normalized in existing_versions:
-            Log.info(f"  SKIP (exists): {ver_value}")
-            # Existing version may still have blank release cells; backfill them.
-            if existing_columns and release_col_indices:
-                existing_idx = version_to_row_idx.get(ver_normalized)
-                if existing_idx is not None and existing_idx < len(existing_cells):
-                    existing_row = existing_cells[existing_idx]
-                    changed = False
-                    for col_idx, col_kind in release_col_indices:
-                        if col_idx >= len(existing_row) or col_idx >= len(cells):
-                            continue
-                        if col_kind == "pc" and row.get("type", "").upper() != "PC":
-                            continue
-                        if col_kind == "aos" and row.get("type", "").upper() != "AOS":
-                            continue
-                        if _is_blank_release_value(existing_row[col_idx]) and not _is_blank_release_value(cells[col_idx]):
-                            existing_row[col_idx] = cells[col_idx]
-                            changed = True
-                    for col_idx in status_col_indices:
-                        if col_idx >= len(existing_row) or col_idx >= len(cells):
-                            continue
-                        if _is_blank_status_value(existing_row[col_idx]) and not _is_blank_status_value(cells[col_idx]):
-                            existing_row[col_idx] = cells[col_idx]
-                            changed = True
-                    if changed:
-                        backfilled += 1
-                        Log.info(f"  BACKFILL (release/status): {ver_value}")
-            skipped += 1
-            continue
-        Log.info(f"  ADD (new):     {ver_value}")
-        new_cells.append(cells)
-        existing_versions.add(ver_normalized)
-
-    if not new_cells and backfilled == 0 and (not force_rebuild or existing_columns):
-        Log.info(f"No new rows to add. {skipped} already exist on page.")
-        return {"added": 0, "skipped": skipped,
-                "total": len(existing_cells), "page_id": page_id}
-
-    # For branch-specific preserved layout pages, never rewrite existing row
-    # values. Keep existing rows unchanged and only prepend new rows.
-    if existing_columns:
-        # Keep only new rows sorted by date, then append existing rows as-is.
-        date_col_idx_new = _date_col_from_columns(existing_columns)
-        if date_col_idx_new is None:
-            date_col_idx_new = _detect_date_column(new_cells) if new_cells else None
-        if date_col_idx_new is None:
-            date_col_idx_new = 0
-        new_cells.sort(
-            key=lambda r: parse_date(r[date_col_idx_new] if len(r) > date_col_idx_new else ""),
-            reverse=True,
-        )
-        all_cells = new_cells + existing_cells
+    if columns:
+        parts = _release_table_parts(located[2])
+        if not parts:
+            raise RuntimeError(
+                f"Safety stop: release table on page {page_id} has no tbody; "
+                "refusing to rewrite existing rows")
+        existing_versions = _versions_in_tbody(parts[1], columns)
     else:
-        all_cells = existing_cells + new_cells
-    date_col_idx = None
-    url_cols = None
-    ticket_cols = None
-    columns = None
-    if existing_columns:
-        columns = existing_columns
-        date_col_idx = _date_col_from_columns(columns)
-        url_cols = _url_cols_from_columns(columns)
-        ticket_cols = _ticket_cols_from_columns(columns)
-        if date_col_idx is None:
-            date_col_idx = _detect_date_column(all_cells)
-    table_html = build_table_storage(
-        all_cells,
-        include_tarball=include_tarball,
-        columns=columns,
-        date_col_idx=date_col_idx,
-        url_cols=url_cols,
-        ticket_cols=ticket_cols,
-        sort_rows=not bool(existing_columns),
-    )
-    full_content = f"<h1>{page_title}</h1>\n{table_html}"
+        existing_versions = set()
 
-    Log.info(f"Table rebuilt: {len(new_cells)} new + {len(existing_cells)} existing "
-         f"= {len(all_cells)} total, sorted by date (newest first)")
+    Log.info(
+        f"Existing versions on page: {len(existing_versions)}; "
+        f"columns: {columns or 'new table'}")
+
+    new_cells, skipped, rejected = _build_new_cells(
+        rows, columns, server_key, branch, existing_versions, release_type)
+    skipped_total = skipped + rejected
+    if columns:
+        new_cells = _sort_new_cells(new_cells, columns)
+
+    if not new_cells:
+        if force_rebuild and not rejected:
+            Log.info("Existing rows left unchanged. Nothing new to add.")
+        elif rejected and skipped:
+            Log.info(
+                f"No new rows to add. {skipped} already exist, "
+                f"{rejected} refused (wrong table).")
+        elif rejected:
+            Log.info(f"No new rows to add. {rejected} refused (wrong table).")
+        else:
+            Log.info(f"No new rows to add. {skipped} already exist on page.")
+        return {
+            "added": 0,
+            "skipped": skipped_total,
+            "backfilled": 0,
+            "total": len(existing_versions),
+            "page_id": page_id,
+            "page_title": page_title,
+        }
+
+    if columns:
+        new_trs = [_cells_to_tr(cells, columns) for cells in new_cells]
+        updated = splice_new_rows_into_storage(html, new_trs)
+        if not updated:
+            raise RuntimeError(
+                f"Safety stop: could not insert rows into page {page_id}")
+    else:
+        include_tarball = _needs_gi_tarball(branch, release_type)
+        table_html = build_table_storage(
+            new_cells, include_tarball=include_tarball, sort_rows=True)
+        if _is_placeholder_body(html):
+            updated = table_html
+        else:
+            updated = html + table_html
+
+    version_comment = f"Added {len(new_cells)} release(s)"
+    Log.info(
+        f"Appending {len(new_cells)} row(s); "
+        f"{len(existing_versions)} existing version(s) left unchanged")
 
     if dry_run:
         Log.info("DRY RUN — page not updated")
-        print(full_content)
-        return {"added": len(new_cells), "skipped": skipped,
-                "backfilled": backfilled,
-                "total": len(all_cells), "page_id": page_id, "dry_run": True}
+        return {
+            "added": len(new_cells),
+            "skipped": skipped_total,
+            "backfilled": 0,
+            "total": len(existing_versions) + len(new_cells),
+            "page_id": page_id,
+            "page_title": page_title,
+            "dry_run": True,
+        }
 
-    if new_cells and backfilled:
-        version_comment = f"Added {len(new_cells)} release(s), backfilled {backfilled} row(s)"
-    elif new_cells:
-        version_comment = f"Added {len(new_cells)} release(s)"
-    elif backfilled:
-        version_comment = f"Backfilled release column for {backfilled} row(s)"
-    else:
-        version_comment = "Table rebuild (re-sorted)"
-    update_page_storage(server_key, page_id, page_title,
-                        full_content, version_comment)
-    Log.info(f"Updated page '{page_title}' (id={page_id}): "
-         f"+{len(new_cells)} rows, {backfilled} backfilled, "
-         f"{skipped} skipped, {len(all_cells)} total")
-
+    update_page_storage_rest(
+        page_id, page_title, updated, storage["version"], version_comment)
+    Log.info(
+        f"Updated page '{page_title}' (id={page_id}): "
+        f"+{len(new_cells)} rows, {skipped_total} skipped")
     return {
         "added": len(new_cells),
-        "skipped": skipped,
-        "backfilled": backfilled,
-        "total": len(all_cells),
+        "skipped": skipped_total,
+        "backfilled": 0,
+        "total": len(existing_versions) + len(new_cells),
         "page_id": page_id,
         "page_title": page_title,
     }

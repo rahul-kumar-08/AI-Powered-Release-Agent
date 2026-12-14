@@ -72,15 +72,16 @@ Available tools and their parameters:
            no_generate_changelog (bool, default false — skip changelog generation),
            no_upload (bool, default false — skip SFTP, Jenkins endor, and Confluence),
            force_publish_endor (bool, default false — force republish to endor),
-           force_rebuild_confluence (bool, default false — force Confluence rebuild
-                  and keep latest release in pipeline so SFTP/Hoth re-upload runs),
+           force_rebuild_confluence (bool, default false — keep latest release in
+                  the pipeline so SFTP/Hoth re-upload runs; existing Confluence
+                  rows are not rewritten),
            validate_urls (bool, default false — HEAD-check URLs),
            rpm_dir (string, optional — directory for downloaded RPM files)
 
-2. confluence_update — Re-upload or force-rebuild an existing Confluence page
+2. confluence_update — Append new rows to an existing Confluence page
    from a pre-generated JSON file. Only needed when release_query's built-in
-   Confluence upload was skipped (no_upload) or when you need to
-   force-rebuild a page.
+   Confluence upload was skipped (no_upload). Existing rows and the page's
+   current column layout are left unchanged.
    params: input_json (string path, required — from release_query JSON output),
            branch (string, required),
            type (string "AOS"|"PC", optional — auto-detected from JSON if omitted),

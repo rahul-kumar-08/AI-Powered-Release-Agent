@@ -129,6 +129,15 @@ def _extract_heading_versions(title_clean):
         heading_pc = pc_part.strip()
         return {"aos": _clean_version(heading_aos), "pc": _clean_version(heading_pc)}
 
+    # PC-only release PR: "PC : Release gold image <version>"
+    # Master PC versions are main-master-* and have no ganges-pc marker.
+    pc_only = re.match(
+        r"(?i)^PC\s*:\s*(?:Release\s+gold\s+image\s+)?(.+)$",
+        title_clean,
+    )
+    if pc_only and "release gold image" in title_clean.lower():
+        return {"aos": None, "pc": _clean_version(pc_only.group(1).strip())}
+
     single = re.sub(r"(?i)^release\s+gold\s+image\s+", "", title_clean).strip()
     single = re.sub(r"\s*\(#\d+\)$", "", single).strip()
 
